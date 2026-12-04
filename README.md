@@ -187,3 +187,38 @@ Useful queries:
 sum(rate(fraud_predictions_total{outcome="fraud"}[5m])) / sum(rate(fraud_predictions_total[5m]))
 histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{path="/predict"}[5m])) by (le))
 ```
+
+## 6. Kubernetes + GitOps (kind, Helm, Argo CD, GitHub Actions)
+
+```
+push to main (serving/**) ─► CI: test ─► build, push ghcr.io/ark4426/fraud-api:<sha>
+                                         └► deploy: commit tag to helm/fraud-api/values.yaml
+Argo CD (polls main every 60s) ─► syncs helm/fraud-api into namespace "fraud"
+```
+
+One-time setup (needs Docker running, plus `kind`, `kubectl`, `helm` on PATH):
+
+```bash
+kind create cluster --config infra/kind-cluster.yaml          # 1 control plane + 2 workers
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+helm repo add argo https://argoproj.github.io/argo-helm
+helm upgrade --install metrics-server metrics-server/metrics-server -n kube-system \
+     --set 'args={--kubelet-insecure-tls}'                    # HPA needs CPU metrics; kind-only flag
+helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace -f helm/argocd/values.yaml
+kubectl apply -f helm/argocd/application.yaml                 # point Argo CD at helm/fraud-api
+```
+
+Use it:
+
+```bash
+kubectl -n fraud get pods,hpa
+kubectl -n fraud port-forward svc/fraud-api 8081:80            # API at http://localhost:8081/docs
+
+# Argo CD UI at https://localhost:8080, user "admin"
+kubectl -n argocd port-forward svc/argocd-server 8080:443
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+```
+
+- Change `helm/fraud-api/values.yaml` and push: Argo CD applies it within about a minute (CI doesn't run).
+- Change anything in `serving/` and push: CI tests, builds and bumps the tag, and new pods roll out in about 4 minutes.
+- CI commits the tag back to `main`, so run `git pull --rebase` before your next push.
