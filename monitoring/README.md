@@ -4,7 +4,8 @@
 |---|---|---|
 | `kube-prometheus-stack-values.yaml` | Prometheus, Grafana, Alertmanager install settings | `helm upgrade --install` (once) |
 | `prometheus-rules.yaml` | Alert rules: error rate, p99 latency, score drift | Argo CD app `fraud-monitoring` |
-| `fraud-api-dashboard.json` | Grafana dashboard (exported JSON) | Argo CD, as a ConfigMap Grafana auto-loads |
+| `fraud-api-dashboard.json` | Grafana dashboard, exported from the Grafana UI (Grafana 13, v2 schema) | Argo CD, as a ConfigMap Grafana auto-loads |
+| `fraud-api-dashboard.handwritten.json` | The original hand-written version (classic schema), kept for comparison. Same panels and queries | not deployed |
 | `kustomization.yaml` | Lists which files above Argo CD deploys | |
 | `load_test.py` | Real-transaction traffic generator for demos and alert tests | run locally |
 
@@ -34,6 +35,9 @@ Dashboard: Grafana, then **Dashboards → Fraud API**.
 
 ## Editing the dashboard
 
-Edit in Grafana, then **Share → Export → Save to file** (or `GET /api/dashboards/uid/fraud-api`) and
+Edit in Grafana, then **Export → Export as JSON → Download file** (or `GET /api/dashboards/uid/fraud-api`) and
 replace `fraud-api-dashboard.json`. Commit it, and Argo CD redeploys it. Edits made only in the UI are
 lost when the Grafana pod restarts.
+
+Grafana 13 exports the v2 schema (`apiVersion: dashboard.grafana.app/v2`). File provisioning loads it
+as-is, so replace the file with the export unchanged.
