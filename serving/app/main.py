@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Fraud Detection API",
-    version="1.0.0",
+    version="1.1.0",
     description="Scores card transactions with a Random Forest trained on the ULB credit card fraud dataset.",
     lifespan=lifespan,
 )
