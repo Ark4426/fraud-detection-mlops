@@ -9,8 +9,10 @@ mlruns/
 mlartifacts/
 mlflow.db
 *.log
-# Model binaries: tracked in MLflow, not git
+# Model binaries: tracked in MLflow
 *.pkl
+# ...except the serving model: CI bakes it into the image (600 KB; run id inside)
+!serving/models/fraud_model.pkl
 # Never commit credentials
 kaggle.json
 .env

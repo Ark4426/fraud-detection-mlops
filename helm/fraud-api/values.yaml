@@ -1,0 +1,29 @@
+image:
+  repository: ghcr.io/ark4426/fraud-api
+  # Set by the GitHub Actions deploy job to the commit SHA it built; Argo CD syncs the change
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Used only when autoscaling is disabled; otherwise the HPA owns the replica count
+replicaCount: 2
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+service:
+  port: 80
+
+# Extra env vars for the container, e.g. FRAUD_THRESHOLD: "0.3"
+env:
+  LOG_LEVEL: INFO

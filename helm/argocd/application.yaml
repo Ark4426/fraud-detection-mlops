@@ -1,0 +1,21 @@
+# kubectl apply -f helm/argocd/application.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fraud-api
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ark4426/fraud-detection-mlops.git
+    targetRevision: main
+    path: helm/fraud-api
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: fraud
+  syncPolicy:
+    automated:
+      prune: true      # delete resources removed from the chart
+      selfHeal: true   # undo manual kubectl edits
+    syncOptions:
+      - CreateNamespace=true

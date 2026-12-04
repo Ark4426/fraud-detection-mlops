@@ -1,0 +1,8 @@
+# helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace -f helm/argocd/values.yaml
+configs:
+  cm:
+    # Poll git every 60s instead of the default 180s (no webhook: the cluster isn't reachable from GitHub)
+    timeout.reconciliation: 60s
+# Single-node-friendly: no HA, no Dex (log in with the admin user)
+dex:
+  enabled: false
