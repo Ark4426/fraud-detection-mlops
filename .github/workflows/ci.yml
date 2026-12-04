@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: serving } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -31,13 +31,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: serving
           push: true
@@ -51,7 +51,7 @@ jobs:
     permissions: { contents: write }
     concurrency: deploy   # two pushes in a row must not race on the values.yaml commit
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Bump image tag
         run: |
           sed -i "s/^  tag: .*/  tag: \"${GITHUB_SHA}\"/" helm/fraud-api/values.yaml
