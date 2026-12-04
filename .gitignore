@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# Data and MLflow state stay local
+model/data/
+mlruns/
+mlartifacts/
+mlflow.db
+*.log
+# Model binaries: tracked in MLflow, not git
+*.pkl
+# Never commit credentials
+kaggle.json
+.env
+# Terraform state and caches (phase: infra)
+.terraform/
+*.tfstate
+*.tfstate.*

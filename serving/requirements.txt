@@ -1,0 +1,12 @@
+# Serving dependencies (installed in the Docker image).
+# scikit-learn, numpy and pandas are pinned to match the Colab environment the model was
+# trained in (see metadata["versions"] in the .pkl). A pickle may fail to load, or behave
+# differently, under another scikit-learn version. Retrain if you change these pins.
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+pydantic>=2.7,<3
+prometheus-client>=0.20
+scikit-learn==1.6.1
+numpy==2.4.6
+pandas==2.2.3
+joblib>=1.4

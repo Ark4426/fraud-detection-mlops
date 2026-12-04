@@ -1,0 +1,4 @@
+# Training + experiment tracking (local machine, not the serving image)
+-r ../serving/requirements.txt
+mlflow>=3.0,<4
+matplotlib>=3.8

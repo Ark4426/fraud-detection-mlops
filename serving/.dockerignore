@@ -1,0 +1,8 @@
+# Build context is serving/; the image only needs app/, models/ and requirements.txt
+**/__pycache__
+*.pyc
+.pytest_cache
+tests/
+scripts/
+samples/
+models/README.md
