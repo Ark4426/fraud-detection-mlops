@@ -50,10 +50,14 @@ def test_predict_rejects_negative_amount(client, legit_tx):
 
 def test_metrics_exposes_prediction_counters(client, fraud_tx):
     client.post("/predict", json=fraud_tx)
+    client.post("/predict", json={})  # 422: must be counted, it feeds the error-rate alert
     body = client.get("/metrics").text
     assert 'fraud_predictions_total{outcome="fraud"}' in body
     assert "fraud_score_bucket" in body
-    assert 'http_requests_total{method="POST",path="/predict",status="200"}' in body
+    assert 'http_requests_total{handler="/predict",method="POST",status="200"}' in body
+    assert 'http_requests_total{handler="/predict",method="POST",status="422"}' in body
+    assert 'http_request_duration_seconds_bucket{handler="/predict",le="0.5"' in body  # p99 > 500ms alert
+    assert 'handler="/metrics"' not in body  # scrapes are excluded
     assert "fraud_model_loaded 1.0" in body
 
 

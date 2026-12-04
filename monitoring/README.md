@@ -1,4 +1,39 @@
 # monitoring
 
-Prometheus alerting rules and Grafana dashboards for the metrics exposed on `/metrics`
-(see the Prometheus section of the root README). Not started yet.
+| File | What | How it gets to the cluster |
+|---|---|---|
+| `kube-prometheus-stack-values.yaml` | Prometheus, Grafana, Alertmanager install settings | `helm upgrade --install` (once) |
+| `prometheus-rules.yaml` | Alert rules: error rate, p99 latency, score drift | Argo CD app `fraud-monitoring` |
+| `fraud-api-dashboard.json` | Grafana dashboard (exported JSON) | Argo CD, as a ConfigMap Grafana auto-loads |
+| `kustomization.yaml` | Lists which files above Argo CD deploys | |
+| `load_test.py` | Real-transaction traffic generator for demos and alert tests | run locally |
+
+The ServiceMonitor that makes Prometheus scrape the API lives in the app's chart
+(`helm/fraud-api/templates/servicemonitor.yaml`).
+
+## Alerts
+
+| Alert | Fires when | For |
+|---|---|---|
+| `FraudApiHighErrorRate` | non-2xx share of `/predict` > 1% | 5m |
+| `FraudApiHighLatencyP99` | `/predict` p99 > 500ms | 5m |
+| `FraudScoreDrift` | 1h mean fraud score is more than 20% away from baseline 0.004287 (needs > 5000 predictions/h) | 15m |
+
+The drift baseline is the serving model's mean score on its test set. **Recompute it when you
+retrain** (see the comment in `prometheus-rules.yaml`).
+
+## Open the UIs
+
+```bash
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80                      # http://localhost:3000
+kubectl -n monitoring get secret monitoring-grafana -o jsonpath="{.data.admin-password}" | base64 -d   # user: admin
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090  # http://localhost:9090/alerts
+```
+
+Dashboard: Grafana, then **Dashboards → Fraud API**.
+
+## Editing the dashboard
+
+Edit in Grafana, then **Share → Export → Save to file** (or `GET /api/dashboards/uid/fraud-api`) and
+replace `fraud-api-dashboard.json`. Commit it, and Argo CD redeploys it. Edits made only in the UI are
+lost when the Grafana pod restarts.

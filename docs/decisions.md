@@ -38,3 +38,17 @@ what runs. The repo is public so neither Argo CD nor the cluster needs GitHub cr
 **9. The HPA owns the replica count.**
 With `autoscaling.enabled`, the Deployment omits `replicas`, so Argo CD's self-heal doesn't fight
 the autoscaler. `replicaCount` applies only when autoscaling is off.
+
+**10. HTTP metrics from prometheus-fastapi-instrumentator.**
+It replaced a hand-written middleware and keeps the same metric names. Exact status codes
+(`should_group_status_codes=False`) so dashboards can split 4xx from 5xx; `/metrics` scrapes are excluded.
+
+**11. Drift = 1h mean score vs a training baseline, with a traffic floor.**
+Baseline 0.004287 is the model's mean score on its test set. Fraud is 0.17% of traffic but scores
+~0.71, so the mean is noisy: measured relative sd 10.6% over 6k requests, 4.3% over 36k. A 20%
+threshold on a 5m window would page on noise, so the rule uses 1h and requires >5000 predictions.
+
+**12. Monitoring config is GitOps too.**
+kube-prometheus-stack is installed once with Helm. Alert rules and the dashboard live in
+`monitoring/` and Argo CD syncs them (`fraud-monitoring` app). The ServiceMonitor ships with the
+app's chart, so scraping config always matches the deployed service.

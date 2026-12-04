@@ -1,0 +1,18 @@
+# helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+# helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#      -n monitoring --create-namespace -f monitoring/kube-prometheus-stack-values.yaml
+prometheus:
+  prometheusSpec:
+    # Pick up every ServiceMonitor / PrometheusRule in the cluster, not only ones labelled
+    # release=monitoring. Ours come from helm/fraud-api and monitoring/ via Argo CD.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeInterval: 15s
+    retention: 3d
+
+# kind binds these control-plane components to localhost, so Prometheus can't scrape them;
+# leaving them on only produces permanent TargetDown alerts.
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }

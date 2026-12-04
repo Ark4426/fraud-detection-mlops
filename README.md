@@ -161,12 +161,15 @@ To compare runs: in the UI, open the `fraud-detection` experiment, tick runs, th
 
 ## 5. Prometheus
 
+HTTP metrics come from `prometheus-fastapi-instrumentator`; the `fraud_*` metrics are custom.
+In the cluster, Prometheus, Grafana and the alerts are set up from `monitoring/` (see its README).
+
 `GET /metrics` exposes:
 
 | Metric | Type | Use |
 |---|---|---|
-| `http_requests_total{method,path,status}` | counter | traffic and error rate |
-| `http_request_duration_seconds{method,path}` | histogram | latency (p50/p95/p99) |
+| `http_requests_total{handler,method,status}` | counter | traffic and error rate |
+| `http_request_duration_seconds{handler,method,status}` | histogram | latency (p50/p95/p99) |
 | `fraud_predictions_total{outcome}` | counter | share of transactions flagged; a sudden jump suggests drift |
 | `fraud_score` | histogram | distribution of scores over time |
 | `fraud_prediction_errors_total` | counter | failed predictions |
@@ -185,7 +188,7 @@ Useful queries:
 
 ```promql
 sum(rate(fraud_predictions_total{outcome="fraud"}[5m])) / sum(rate(fraud_predictions_total[5m]))
-histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{path="/predict"}[5m])) by (le))
+histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{handler="/predict"}[5m])) by (le))
 ```
 
 ## 6. Kubernetes + GitOps (kind, Helm, Argo CD, GitHub Actions)

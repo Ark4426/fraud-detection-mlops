@@ -1,13 +1,7 @@
 """Prometheus metrics exposed on GET /metrics."""
 from prometheus_client import Counter, Gauge, Histogram
 
-# Traffic and latency, labelled by the route template ("/predict") rather than the raw URL,
-# so random paths can't create unlimited label values
-HTTP_REQUESTS = Counter(
-    "http_requests_total", "HTTP requests handled", ["method", "path", "status"])
-HTTP_LATENCY = Histogram(
-    "http_request_duration_seconds", "HTTP request latency in seconds", ["method", "path"],
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5))
+# HTTP request count and latency come from prometheus-fastapi-instrumentator (see main.py).
 
 # Model behaviour: useful for spotting drift (e.g. the share of fraud flags suddenly jumps)
 PREDICTIONS = Counter(

@@ -1,0 +1,12 @@
+# Deployed by Argo CD (helm/argocd/monitoring-application.yaml). Only the files listed here
+# go to the cluster; values, scripts and docs in this folder are ignored.
+namespace: monitoring
+resources:
+  - prometheus-rules.yaml
+configMapGenerator:
+  # Grafana's sidecar loads any ConfigMap labelled grafana_dashboard=1 as a dashboard
+  - name: fraud-api-dashboard
+    files: [fraud-api-dashboard.json]
+    options:
+      labels: { grafana_dashboard: "1" }
+      disableNameSuffixHash: true

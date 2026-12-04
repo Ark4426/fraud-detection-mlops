@@ -11,17 +11,14 @@ Run locally:  uvicorn app.main:app --reload
 from __future__ import annotations
 
 import logging
-import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from starlette.routing import Match
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 
 from app.config import load_settings
-from app.metrics import (FRAUD_SCORE, HTTP_LATENCY, HTTP_REQUESTS, MODEL_INFO, MODEL_LOADED,
-                         PREDICTION_ERRORS, PREDICTIONS)
+from app.metrics import FRAUD_SCORE, MODEL_INFO, MODEL_LOADED, PREDICTION_ERRORS, PREDICTIONS
 from app.model import FraudModel, ModelLoadError, load_model
 from app.schemas import HealthResponse, PredictionResponse, Transaction
 
@@ -59,28 +56,14 @@ app = FastAPI(
 )
 
 
-def _route_template(request: Request) -> str:
-    """Return the matched route path (e.g. "/predict") to use as a low-cardinality metric label."""
-    for route in request.app.router.routes:
-        match, _ = route.matches(request.scope)
-        if match == Match.FULL:
-            return getattr(route, "path", "unknown")
-    return "unmatched"
-
-
-@app.middleware("http")
-async def record_http_metrics(request: Request, call_next):
-    """Count every request and time it, labelled by method, route and status code."""
-    start = time.perf_counter()
-    path = _route_template(request)
-    status = 500  # if the handler crashes, the request is still counted, as a 500
-    try:
-        response = await call_next(request)
-        status = response.status_code
-        return response
-    finally:
-        HTTP_LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
-        HTTP_REQUESTS.labels(request.method, path, str(status)).inc()
+# HTTP metrics: http_requests_total{handler,method,status} and the
+# http_request_duration_seconds histogram (p50/p95/p99 come from its buckets in PromQL).
+# Labels use the route template ("/predict"), so random URLs can't explode label cardinality.
+(Instrumentator(should_group_status_codes=False, excluded_handlers=["/metrics"])
+    .add(metrics.requests())
+    .add(metrics.latency())
+    .instrument(app)
+    .expose(app, include_in_schema=False, tags=["ops"]))
 
 
 def _get_model(request: Request) -> FraudModel:
@@ -120,9 +103,3 @@ def health(request: Request):
         return JSONResponse(status_code=503,
                             content=HealthResponse(status="unavailable", model_loaded=False).model_dump())
     return HealthResponse(status="ok", model_loaded=True, model_version=model.version)
-
-
-@app.get("/metrics", tags=["ops"], include_in_schema=False)
-def metrics() -> Response:
-    """Prometheus scrape endpoint (text exposition format)."""
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

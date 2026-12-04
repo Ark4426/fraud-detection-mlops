@@ -27,3 +27,8 @@ service:
 # Extra env vars for the container, e.g. FRAUD_THRESHOLD: "0.3"
 env:
   LOG_LEVEL: INFO
+
+# Needs the ServiceMonitor CRD from kube-prometheus-stack (monitoring/)
+serviceMonitor:
+  enabled: true
+  interval: 15s

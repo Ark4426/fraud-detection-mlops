@@ -6,6 +6,7 @@ fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30
 pydantic>=2.7,<3
 prometheus-client>=0.20
+prometheus-fastapi-instrumentator>=8.1,<9
 scikit-learn==1.6.1
 numpy==2.4.6
 pandas==2.2.3

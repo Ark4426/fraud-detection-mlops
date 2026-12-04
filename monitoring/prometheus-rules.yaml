@@ -1,0 +1,61 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: fraud-api
+  namespace: monitoring
+spec:
+  groups:
+    - name: fraud-api.recording
+      rules:
+        # Mean predicted fraud score over the last hour (histogram sum / count).
+        # 1h, not 5m: fraud is rare (0.17%) but scores ~0.71, so the mean is noisy. Measured on the
+        # test set: relative sd of the mean is 10.6% over 6k requests and 4.3% over 36k
+        # (1h at 10 rps). A 20% threshold is noise-proof only on the longer window.
+        - record: fraud:score_mean:1h
+          expr: sum(rate(fraud_score_sum[1h])) / sum(rate(fraud_score_count[1h]))
+
+        # Baseline: mean score of the serving model on its held-out test set
+        # (MLflow run 0f5833756dc643a8b07049457e12da88). Recompute when the model is retrained.
+        # ponytail: hardcoded; export it from the model bundle as a gauge if models change often.
+        - record: fraud:score_mean:baseline
+          expr: vector(0.004287)
+
+    - name: fraud-api.alerts
+      rules:
+        - alert: FraudApiHighErrorRate
+          # Non-2xx share of /predict responses (4xx rejects + 5xx failures)
+          expr: |
+            sum(rate(http_requests_total{handler="/predict", status!~"2.."}[5m]))
+              / sum(rate(http_requests_total{handler="/predict"}[5m]))
+              > 0.01
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "fraud-api error rate above 1%"
+            description: "{{ $value | humanizePercentage }} of /predict requests returned non-2xx over the last 5 minutes."
+
+        - alert: FraudApiHighLatencyP99
+          expr: |
+            histogram_quantile(0.99,
+              sum by (le) (rate(http_request_duration_seconds_bucket{handler="/predict"}[5m])))
+              > 0.5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "fraud-api p99 latency above 500ms"
+            description: "p99 /predict latency is {{ $value | humanizeDuration }}."
+
+        - alert: FraudScoreDrift
+          # More than 20% away from the baseline, with enough traffic for the mean to be meaningful
+          expr: |
+            abs(fraud:score_mean:1h - scalar(fraud:score_mean:baseline))
+              / scalar(fraud:score_mean:baseline) > 0.2
+            and on() sum(increase(fraud_score_count[1h])) > 5000
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prediction score mean drifted >20% from baseline"
+            description: "1h mean fraud score differs from the training baseline (0.004287) by {{ $value | humanizePercentage }}. Check input data and model."
