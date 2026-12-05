@@ -269,6 +269,20 @@ A 20% threshold on a 5-minute window would page on noise. The rule compares the 
 
 PR-AUC is the headline metric. With 0.17% positives, accuracy is meaningless: predicting "legit" for everything gives 99.8%.
 
+**Model comparison and confidence intervals** ([`model/compare.py`](model/compare.py)). Same split and threshold protocol as training. The test set holds only 95 frauds, so each test number comes with a 95% bootstrap interval (1,000 resamples).
+
+| Metric | Random Forest (in production) | XGBoost (untuned) |
+|---|---|---|
+| CV PR-AUC (5-fold, mean +- std) | 0.836 +- 0.016 | **0.856** +- 0.021 |
+| CV ROC-AUC (5-fold, mean +- std) | 0.965 +- 0.020 | **0.981** +- 0.009 |
+| Test PR-AUC [95% CI] | 0.803 [0.724, 0.879] | **0.837** [0.764, 0.905] |
+| Test precision [95% CI] | 0.934 [0.875, 0.987] | **0.974** [0.934, 1.000] |
+| Test recall [95% CI] | 0.747 [0.660, 0.827] | **0.779** [0.691, 0.861] |
+| Test F1 [95% CI] | 0.830 [0.768, 0.888] | **0.865** [0.808, 0.919] |
+| Training time | 19.6 s | 5.9 s |
+
+XGBoost wins on PR-AUC in all 5 folds and trains about 3x faster. The test intervals overlap, though: one 95-fraud test set can't separate the two models on its own. The fold-by-fold wins are the stronger evidence. Next step: tune XGBoost and promote it through the same S3 and MLflow path (the serving image would need `xgboost` added).
+
 ## 7. What I would add with more time
 
 - **Canary and A/B releases:** Argo Rollouts to send a slice of traffic to a new model version, compare live error rates and score distributions, and promote or abort automatically.
@@ -285,6 +299,7 @@ PR-AUC is the headline metric. With 0.17% positives, accuracy is meaningless: pr
 ```
 .github/workflows/ci.yml   test -> build (bake S3 model, push to GHCR) -> deploy (bump tag)
 model/train.py             training, MLflow logging, S3 upload + registry
+model/compare.py           Random Forest vs XGBoost: 5-fold CV + bootstrap confidence intervals
 serving/                   FastAPI app, Dockerfile, tests, smoke test, sample transactions
 helm/fraud-api/            Helm chart: Deployment, Service, HPA, ServiceMonitor
 helm/argocd/               Argo CD values and the two Application manifests
