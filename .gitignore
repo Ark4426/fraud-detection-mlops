@@ -20,3 +20,5 @@ kaggle.json
 .terraform/
 *.tfstate
 *.tfstate.*
+tfplan
+terraform/fraud-config

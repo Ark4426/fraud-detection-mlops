@@ -52,3 +52,11 @@ def test_old_notebook_format_still_loads(tmp_path, model_path):
     joblib.dump({"model": bundle["model"], "columns": bundle["metadata"]["features"]}, old)
     model = load_model(old)
     assert model.threshold == 0.5 and len(model.features) == 30
+
+
+def test_version_prefers_registry_version():
+    from app.model import FraudModel
+    meta = {"model_version": "v20261205120000", "mlflow_run_id": "abc", "trained_at": "2026-12-05"}
+    assert FraudModel(None, [], 0.5, meta).version == "v20261205120000"
+    meta.pop("model_version")
+    assert FraudModel(None, [], 0.5, meta).version == "abc"  # older bundles: run id

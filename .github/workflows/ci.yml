@@ -1,4 +1,5 @@
-# test -> build (push to GHCR) -> deploy (bump image tag in helm values; Argo CD syncs it)
+# test -> build (bake the latest registered model from S3, push to GHCR) -> deploy (bump image tag; Argo CD syncs it)
+# New model only (no code change)? Run it by hand: gh workflow run ci
 name: ci
 
 on:
@@ -7,6 +8,7 @@ on:
     paths: ["serving/**", ".github/workflows/ci.yml"]
   pull_request:
     paths: ["serving/**"]
+  workflow_dispatch:   # after training a new model: picks up s3://<bucket>/model/latest
 
 env:
   IMAGE: ghcr.io/ark4426/fraud-api   # GHCR names must be lowercase
@@ -27,11 +29,27 @@ jobs:
 
   build:
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    permissions: { contents: read, packages: write }
+    permissions: { contents: read, packages: write, id-token: write }   # id-token: AWS OIDC
+    outputs:
+      tag: ${{ steps.model.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+      # Short-lived credentials for terraform's pipeline role (read model/ only); no AWS keys in GitHub
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Pull latest registered model
+        id: model
+        run: |
+          VERSION=$(aws s3 cp "s3://${{ vars.MODEL_BUCKET }}/model/latest" -)
+          aws s3 cp "s3://${{ vars.MODEL_BUCKET }}/model/${VERSION}/model.pkl" serving/models/fraud_model.pkl
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          # model version + commit: a new model or a code change each gets its own tag
+          echo "tag=${VERSION}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "Baking model ${VERSION}"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -41,7 +59,10 @@ jobs:
         with:
           context: serving
           push: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }},${{ env.IMAGE }}:latest
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.model.outputs.tag }}
+            ${{ env.IMAGE }}:${{ steps.model.outputs.version }}
+            ${{ env.IMAGE }}:latest
           # Links the package to this repo on GitHub
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
@@ -53,14 +74,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Bump image tag
+        env: { TAG: "${{ needs.build.outputs.tag }}" }
         run: |
-          sed -i "s/^  tag: .*/  tag: \"${GITHUB_SHA}\"/" helm/fraud-api/values.yaml
+          sed -i "s/^  tag: .*/  tag: \"${TAG}\"/" helm/fraud-api/values.yaml
           git diff --stat
       - name: Commit and push
         # Pushes made with GITHUB_TOKEN don't trigger workflows, so this can't loop
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "deploy: fraud-api ${GITHUB_SHA::7}"
+          git commit -am "deploy: fraud-api ${{ needs.build.outputs.tag }}"
           git pull --rebase origin main
           git push

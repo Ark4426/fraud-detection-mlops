@@ -32,8 +32,9 @@ class FraudModel:
 
     @property
     def version(self) -> str:
-        """A readable version id: the MLflow run id if present, else the training timestamp."""
-        return str(self.metadata.get("mlflow_run_id") or self.metadata.get("trained_at") or "unknown")
+        """The S3 registry version (v<timestamp>), else the MLflow run id, else the training time."""
+        m = self.metadata
+        return str(m.get("model_version") or m.get("mlflow_run_id") or m.get("trained_at") or "unknown")
 
     def score(self, rows: Sequence[Mapping[str, float]]) -> np.ndarray:
         """Return the fraud probability for each transaction in `rows`."""

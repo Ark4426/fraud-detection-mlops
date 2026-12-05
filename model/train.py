@@ -12,6 +12,11 @@ Every run logs to MLflow:
 Example:
   python model/train.py --data model/data/creditcard.csv
   python model/train.py --n-estimators 200 --max-depth 16 --run-name deeper-trees
+
+With --s3-bucket (or MODEL_BUCKET set) each run also:
+  1. uploads the bundle to s3://<bucket>/model/v<UTC timestamp>/model.pkl
+  2. registers that S3 URI as a new version of the MLflow registered model (--register-as)
+  3. points s3://<bucket>/model/latest at it; CI bakes that version into the Docker image
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import boto3
 import joblib
 import matplotlib
 
@@ -38,6 +44,7 @@ import mlflow.sklearn
 import numpy as np
 import pandas as pd
 import sklearn
+from mlflow.exceptions import MlflowException
 from mlflow.models import infer_signature
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (ConfusionMatrixDisplay, accuracy_score, average_precision_score,
@@ -66,8 +73,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--tracking-uri", default=os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
     p.add_argument("--experiment", default="fraud-detection")
     p.add_argument("--run-name", default=None)
-    p.add_argument("--register-as", default=None,
-                   help="Also register the model in the MLflow Model Registry under this name")
+    p.add_argument("--register-as", default="fraud-rf",
+                   help="MLflow registered model name for the S3 version (used with --s3-bucket)")
+    # S3 model registry (bucket created by terraform/)
+    p.add_argument("--s3-bucket", default=os.getenv("MODEL_BUCKET"),
+                   help="Upload the model here after the run (default: $MODEL_BUCKET; unset = skip)")
+    p.add_argument("--s3-prefix", default="model/")
     return p.parse_args()
 
 
@@ -128,6 +139,35 @@ def save_confusion_matrix(y_true, proba, threshold: float, path: Path) -> None:
     plt.close(fig)
 
 
+def publish_to_s3(bundle: Path, bucket: str, prefix: str, version: str,
+                  model_name: str, run_id: str) -> str:
+    """Upload the bundle, register the S3 URI in MLflow, then move model/latest to it.
+
+    latest is written last, so CI only ever picks up a model that is fully uploaded and registered.
+    """
+    key = f"{prefix}{version}/model.pkl"
+    s3_uri = f"s3://{bucket}/{key}"
+    s3 = boto3.client("s3")
+    s3.upload_file(str(bundle), bucket, key, ExtraArgs={"Metadata": {"mlflow-run-id": run_id}})
+    logger.info("Uploaded %s", s3_uri)
+
+    client = mlflow.MlflowClient()
+    try:
+        client.create_registered_model(model_name, description="Fraud RF bundles stored in S3")
+    except MlflowException as e:
+        if e.error_code != "RESOURCE_ALREADY_EXISTS":
+            raise
+    mv = client.create_model_version(model_name, source=s3_uri, run_id=run_id,
+                                     tags={"model_version": version, "s3_uri": s3_uri})
+    mlflow.set_tags({"model_version": version, "s3_uri": s3_uri,
+                     "registered_model": f"{model_name}/{mv.version}"})
+    logger.info("Registered %s version %s -> %s", model_name, mv.version, s3_uri)
+
+    s3.put_object(Bucket=bucket, Key=f"{prefix}latest", Body=version.encode(), ContentType="text/plain")
+    logger.info("s3://%s/%slatest -> %s", bucket, prefix, version)
+    return s3_uri
+
+
 def main() -> None:
     args = parse_args()
     # ponytail: MLflow prints emoji; Windows cp1252 consoles crash on them at run end
@@ -185,7 +225,9 @@ def main() -> None:
             logger.info("test %-9s %.4f", k, v)
 
         # ---- Artifacts ----
+        model_version = "v" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
         metadata = {
+            "model_version": model_version,
             "model_type": type(rf).__name__,
             "params": model_params,
             "features": features,
@@ -223,6 +265,12 @@ def main() -> None:
             shutil.copy(bundle_path, out)
             logger.info("Serving bundle written to %s", out)
 
+            if args.s3_bucket:
+                publish_to_s3(bundle_path, args.s3_bucket, args.s3_prefix, model_version,
+                              args.register_as, run.info.run_id)
+            else:
+                logger.info("No --s3-bucket / MODEL_BUCKET: skipping the S3 upload and registration")
+
         # MLflow-native model: records the input schema (signature) and an example request,
         # and can be loaded with mlflow.pyfunc or registered in the Model Registry
         signature = infer_signature(X_train.head(100), rf.predict_proba(X_train.head(100))[:, 1])
@@ -231,7 +279,6 @@ def main() -> None:
             name="model",
             signature=signature,
             input_example=X_train.head(3),
-            registered_model_name=args.register_as,
             # MLflow 3.18+ saves via skops; trees must be whitelisted. Safe: we just trained it.
             skops_trusted_types=["sklearn.tree._tree.Tree"],
         )
