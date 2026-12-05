@@ -107,7 +107,6 @@ A code change needs only `git push`. CI runs automatically and redeploys in abou
 | A Kaggle account | the dataset |
 
 Commands are bash. On Windows, use Git Bash, or adapt them for PowerShell (`.venv\Scripts\activate`, `$env:VAR = "..."`).
-[RESTART.md](RESTART.md) has a PowerShell walkthrough of the manual (non-Terraform) cluster setup.
 
 ### Step 1: Clone and install
 
@@ -309,7 +308,6 @@ monitoring/                kube-prometheus-stack values, alert rules, Grafana da
 terraform/                 modules: kind-cluster, model-registry (S3), iam, platform (Helm)
 infra/kind-cluster.yaml    the same cluster for the manual kind CLI route
 docs/                      architecture diagram + source, design decisions, screenshots
-RESTART.md                 PowerShell walkthrough of the manual cluster setup
 ```
 
 ## 9. Reference: API, metrics, alerts
