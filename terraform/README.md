@@ -42,7 +42,7 @@ Least-privilege roles. Neither one can write or delete anything.
 
 | Role | Who assumes it | Can do |
 |---|---|---|
-| `fraud-mlops-pipeline` | GitHub Actions, **only from the `main` branch** of `Ark4426/fraud-detection-mlops`, via OIDC | `s3:ListBucket` (limited to `model/`) and `s3:GetObject` on `model/*` |
+| `fraud-mlops-pipeline` | GitHub Actions, **only from the `main` branch** of `Ark4426/fraud-detection-mlops`, via OIDC (matched by its immutable owner and repo IDs, variable `github_sub_prefix`) | `s3:ListBucket` (limited to `model/`) and `s3:GetObject` on `model/*` |
 | `fraud-mlops-inference` | The fraud-api pod via **EKS Pod Identity** | `s3:GetObject` on `model/*` |
 
 - **Pipeline:** GitHub gets short-lived credentials through OIDC, so **no AWS keys are stored in GitHub**. Pull requests, forks and other branches can't assume the role.

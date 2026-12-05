@@ -1,6 +1,6 @@
 # Restart the project (after the cluster was deleted)
 
-**Shortcut:** with Docker Desktop running, `cd terraform; D:	erraform	erraform apply` does steps 1-4 in one go
+**Shortcut:** with Docker Desktop running, `cd terraform; D:/terraform/terraform apply` does steps 1-4 in one go
 (see `terraform/README.md`). Tear down with `terraform destroy -target=module.platform -target=module.cluster`.
 The manual steps below still work.
 

@@ -9,8 +9,8 @@ variable "model_prefix" {
   type    = string
   default = "model/"
 }
-variable "github_repo" {
-  description = "owner/name of the repo whose main branch may assume the pipeline role"
+variable "github_sub_prefix" {
+  description = "Repo part of GitHub's OIDC subject claim; its main branch may assume the pipeline role"
   type        = string
 }
 variable "name_prefix" {
@@ -42,7 +42,7 @@ data "aws_iam_policy_document" "pipeline_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values   = ["${var.github_sub_prefix}:ref:refs/heads/main"]
     }
   }
 }

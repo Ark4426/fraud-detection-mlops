@@ -32,8 +32,12 @@ variable "force_destroy_models" {
   default     = false
 }
 
-variable "github_repo" {
-  description = "owner/name; its main branch may assume the pipeline role"
+variable "github_sub_prefix" {
+  description = <<-EOT
+    Repo part of the OIDC "sub" claim GitHub sends; its main branch may assume the pipeline role.
+    This repo uses GitHub's immutable format (owner@id/repo@id), which a re-created repo with the
+    same name can't match. Check yours: gh api repos/OWNER/REPO/actions/oidc/customization/sub
+  EOT
   type        = string
-  default     = "Ark4426/fraud-detection-mlops"
+  default     = "repo:Ark4426@143890846/fraud-detection-mlops@1483694708"
 }

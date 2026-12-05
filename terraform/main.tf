@@ -47,10 +47,10 @@ module "model_registry" {
 }
 
 module "iam" {
-  source       = "./modules/iam"
-  bucket_arn   = module.model_registry.bucket_arn
-  model_prefix = var.model_prefix
-  github_repo  = var.github_repo
+  source            = "./modules/iam"
+  bucket_arn        = module.model_registry.bucket_arn
+  model_prefix      = var.model_prefix
+  github_sub_prefix = var.github_sub_prefix
 }
 
 module "platform" {
