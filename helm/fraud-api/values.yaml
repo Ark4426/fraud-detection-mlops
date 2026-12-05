@@ -1,7 +1,7 @@
 image:
   repository: ghcr.io/ark4426/fraud-api
   # Set by the GitHub Actions deploy job to <model version>-<commit>; Argo CD syncs the change
-  tag: "b93e0b4d3a1eb6c754d3e88faae88c096ab336a2"
+  tag: "v20261205165037-9d28f74"
   pullPolicy: IfNotPresent
 
 # Used only when autoscaling is disabled; otherwise the HPA owns the replica count
