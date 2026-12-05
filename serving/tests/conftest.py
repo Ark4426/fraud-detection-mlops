@@ -10,23 +10,30 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.ensemble import RandomForestClassifier
+from xgboost import XGBClassifier
 
 FEATURES = ["Time"] + [f"V{i}" for i in range(1, 29)] + ["Amount"]
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 
-@pytest.fixture(scope="session")
-def model_path(tmp_path_factory) -> Path:
-    """Train a tiny forest where a strongly negative V14 means fraud, like the real data."""
+@pytest.fixture(scope="session", params=["rf", "xgb"])
+def model_path(request, tmp_path_factory) -> Path:
+    """A tiny model where a strongly negative V14 means fraud, like the real data.
+
+    Every test using it runs twice: train.py can ship either model type."""
     rng = np.random.default_rng(0)
     X = pd.DataFrame(rng.normal(size=(2000, len(FEATURES))), columns=FEATURES)
     X["Time"] = rng.uniform(0, 172_800, size=len(X))
     X["Amount"] = rng.exponential(80, size=len(X))
     y = (X["V14"] < -1.5).astype(int)
 
-    rf = RandomForestClassifier(n_estimators=20, max_depth=5, random_state=0, n_jobs=-1).fit(X, y)
+    if request.param == "rf":
+        model = RandomForestClassifier(n_estimators=20, max_depth=5, random_state=0, n_jobs=-1)
+    else:
+        model = XGBClassifier(n_estimators=20, max_depth=3, random_state=0, n_jobs=1)
+    model.fit(X, y)
     path = tmp_path_factory.mktemp("models") / "fraud_model.pkl"
-    joblib.dump({"model": rf, "metadata": {"features": FEATURES, "threshold": 0.5,
+    joblib.dump({"model": model, "metadata": {"features": FEATURES, "threshold": 0.5,
                                            "trained_at": "2026-01-01T00:00:00+00:00"}}, path)
     return path
 

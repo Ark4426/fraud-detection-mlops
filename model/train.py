@@ -1,7 +1,8 @@
 """Train the fraud model and log the run to MLflow.
 
 Same pipeline as the Colab notebook: remove duplicates, stratified 60/20/20 split,
-Random Forest, choose the threshold that maximises F1 on validation, report on test.
+train the candidate models (Random Forest, XGBoost), keep the one with the best validation
+PR-AUC, choose the threshold that maximises F1 on validation, report on test.
 
 Every run logs to MLflow:
   params    model hyperparameters, data size, seed, dataset hash
@@ -11,7 +12,7 @@ Every run logs to MLflow:
 
 Example:
   python model/train.py --data model/data/creditcard.csv
-  python model/train.py --n-estimators 200 --max-depth 16 --run-name deeper-trees
+  python model/train.py --model rf --n-estimators 200 --max-depth 16 --run-name deeper-trees
 
 With --s3-bucket (or MODEL_BUCKET set) each run also:
   1. uploads the bundle to s3://<bucket>/model/v<UTC timestamp>/model.pkl
@@ -41,6 +42,7 @@ matplotlib.use("Agg")  # render plots to files; no display needed
 import matplotlib.pyplot as plt
 import mlflow
 import mlflow.sklearn
+import mlflow.xgboost
 import numpy as np
 import pandas as pd
 import sklearn
@@ -51,6 +53,7 @@ from sklearn.metrics import (ConfusionMatrixDisplay, accuracy_score, average_pre
                              f1_score, precision_recall_curve, precision_score, recall_score,
                              roc_auc_score)
 from sklearn.model_selection import train_test_split
+from xgboost import XGBClassifier
 
 logger = logging.getLogger("train")
 TARGET = "Class"
@@ -62,7 +65,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--data", default=str(HERE / "data" / "creditcard.csv"), help="Path to creditcard.csv")
     p.add_argument("--output", default=str(HERE.parent / "serving" / "models" / "fraud_model.pkl"),
                    help="Where to copy the serving bundle (the Docker image reads models/)")
-    # Model hyperparameters: change these between runs and compare them in the MLflow UI
+    p.add_argument("--model", default="auto", choices=["auto", "rf", "xgb"],
+                   help="auto = train both, ship the one with the higher validation PR-AUC")
+    # Random Forest hyperparameters: change these between runs and compare them in the MLflow UI
     p.add_argument("--n-estimators", type=int, default=100)
     p.add_argument("--max-depth", type=int, default=12)
     p.add_argument("--min-samples-leaf", type=int, default=5)
@@ -80,6 +85,20 @@ def parse_args() -> argparse.Namespace:
                    help="Upload the model here after the run (default: $MODEL_BUCKET; unset = skip)")
     p.add_argument("--s3-prefix", default="model/")
     return p.parse_args()
+
+
+def candidates(args) -> dict:
+    """Model name -> (params, factory). compare.py benchmarks the same definitions."""
+    rf = {"n_estimators": args.n_estimators, "max_depth": args.max_depth,
+          "min_samples_leaf": args.min_samples_leaf,
+          "class_weight": None if args.class_weight == "none" else args.class_weight}
+    # ponytail: untuned common defaults; tune with a search if PR-AUC needs to go higher
+    xgb = {"n_estimators": 400, "max_depth": 6, "learning_rate": 0.05, "subsample": 0.8,
+           "colsample_bytree": 0.8, "tree_method": "hist", "eval_metric": "aucpr"}
+    return {
+        "rf": (rf, lambda: RandomForestClassifier(**rf, n_jobs=-1, random_state=args.seed)),
+        "xgb": (xgb, lambda: XGBClassifier(**xgb, n_jobs=-1, random_state=args.seed)),
+    }
 
 
 def file_md5(path: Path) -> str:
@@ -153,7 +172,7 @@ def publish_to_s3(bundle: Path, bucket: str, prefix: str, version: str,
 
     client = mlflow.MlflowClient()
     try:
-        client.create_registered_model(model_name, description="Fraud RF bundles stored in S3")
+        client.create_registered_model(model_name, description="Fraud model bundles stored in S3")
     except MlflowException as e:
         if e.error_code != "RESOURCE_ALREADY_EXISTS":
             raise
@@ -166,6 +185,11 @@ def publish_to_s3(bundle: Path, bucket: str, prefix: str, version: str,
     s3.put_object(Bucket=bucket, Key=f"{prefix}latest", Body=version.encode(), ContentType="text/plain")
     logger.info("s3://%s/%slatest -> %s", bucket, prefix, version)
     return s3_uri
+
+
+def xgboost_version() -> str:
+    import xgboost
+    return xgboost.__version__
 
 
 def main() -> None:
@@ -187,13 +211,7 @@ def main() -> None:
 
     with mlflow.start_run(run_name=args.run_name) as run:
         # ---- Parameters: everything needed to reproduce this run ----
-        model_params = {
-            "n_estimators": args.n_estimators,
-            "max_depth": args.max_depth,
-            "min_samples_leaf": args.min_samples_leaf,
-            "class_weight": None if args.class_weight == "none" else args.class_weight,
-        }
-        mlflow.log_params({**model_params, "seed": args.seed, "model_type": "RandomForestClassifier"})
+        mlflow.log_params({"seed": args.seed, "model_choice": args.model})
         mlflow.log_params({
             "data_file": data_path.name, "data_md5": file_md5(data_path),
             "rows_train": len(X_train), "rows_val": len(X_val), "rows_test": len(X_test),
@@ -202,37 +220,54 @@ def main() -> None:
         mlflow.set_tags({"dataset": "kaggle:mlg-ulb/creditcardfraud",
                          "sklearn_version": sklearn.__version__})
 
-        # ---- Train ----
-        rf = RandomForestClassifier(**model_params, n_jobs=-1, random_state=args.seed)
-        t0 = time.time()
-        rf.fit(X_train, y_train)
-        train_seconds = time.time() - t0
-        logger.info("Trained in %.1fs", train_seconds)
+        # ---- Train the candidates, keep the best on validation PR-AUC (test stays untouched) ----
+        pool = candidates(args)
+        names = list(pool) if args.model == "auto" else [args.model]
+        best = None
+        for name in names:
+            params, make = pool[name]
+            t0 = time.time()
+            m = make().fit(X_train, y_train)
+            secs = time.time() - t0
+            pr_auc = average_precision_score(y_val, m.predict_proba(X_val)[:, 1])
+            mlflow.log_metrics({f"cand_{name}_val_pr_auc": pr_auc, f"cand_{name}_train_seconds": secs})
+            logger.info("%s: validation PR-AUC %.4f, trained in %.1fs", name, pr_auc, secs)
+            if best is None or pr_auc > best[0]:
+                best = (pr_auc, name, m, params, secs)
+        _, chosen, model, model_params, train_seconds = best
+        logger.info("Selected %s", type(model).__name__)
+        mlflow.log_params({**model_params, "model_type": type(model).__name__})
         mlflow.log_metric("train_seconds", train_seconds)
 
         # ---- Validation: pick the threshold, log metrics at 0.5 and at the tuned threshold ----
-        val_proba = rf.predict_proba(X_val)[:, 1]
+        val_proba = model.predict_proba(X_val)[:, 1]
         threshold = best_f1_threshold(y_val, val_proba)
         mlflow.log_metric("threshold", threshold)
         mlflow.log_metrics({f"val_{k}": v for k, v in evaluate(y_val, val_proba, 0.5).items()})
         mlflow.log_metrics({f"val_tuned_{k}": v for k, v in evaluate(y_val, val_proba, threshold).items()})
 
         # ---- Test: the official numbers for this model version ----
-        test_proba = rf.predict_proba(X_test)[:, 1]
+        test_proba = model.predict_proba(X_test)[:, 1]
         test_metrics = evaluate(y_test, test_proba, threshold)
         mlflow.log_metrics({f"test_{k}": v for k, v in test_metrics.items()})
         for k, v in test_metrics.items():
             logger.info("test %-9s %.4f", k, v)
+        # Drift baseline for monitoring/prometheus-rules.yaml: each model scores on its own scale
+        score_baseline = float(test_proba.mean())
+        mlflow.log_metric("test_score_mean", score_baseline)
+        logger.info("Drift baseline (mean test score): %.6f -> set it in monitoring/prometheus-rules.yaml",
+                    score_baseline)
 
         # ---- Artifacts ----
         model_version = "v" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
         metadata = {
             "model_version": model_version,
-            "model_type": type(rf).__name__,
+            "model_type": type(model).__name__,
             "params": model_params,
             "features": features,
             "threshold": round(threshold, 4),
             "metrics_test": {k: round(float(v), 4) for k, v in test_metrics.items()},
+            "score_mean_test": round(score_baseline, 6),
             "rows": {"train": len(X_train), "validation": len(X_val), "test": len(X_test)},
             "train_seconds": round(train_seconds, 1),
             "dataset": "kaggle:mlg-ulb/creditcardfraud",
@@ -240,18 +275,19 @@ def main() -> None:
             "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "mlflow_run_id": run.info.run_id,
             "versions": {"python": platform.python_version(), "scikit-learn": sklearn.__version__,
-                         "pandas": pd.__version__, "numpy": np.__version__},
+                         "pandas": pd.__version__, "numpy": np.__version__,
+                         "xgboost": xgboost_version()},
         }
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bundle_path = tmp / "fraud_model.pkl"
             # Same bundle format the API loads: {"model": ..., "metadata": ...}
-            joblib.dump({"model": rf, "metadata": metadata}, bundle_path, compress=3)
+            joblib.dump({"model": model, "metadata": metadata}, bundle_path, compress=3)
             (tmp / "metrics.json").write_text(json.dumps({**metadata["metrics_test"],
                                                           "threshold": metadata["threshold"]}, indent=2))
             save_confusion_matrix(y_test, test_proba, threshold, tmp / "confusion_matrix.png")
-            (pd.Series(rf.feature_importances_, index=features, name="importance")
+            (pd.Series(model.feature_importances_, index=features, name="importance")
                .sort_values(ascending=False).to_csv(tmp / "feature_importance.csv"))
 
             mlflow.log_artifact(str(bundle_path), artifact_path="serving")
@@ -273,15 +309,19 @@ def main() -> None:
 
         # MLflow-native model: records the input schema (signature) and an example request,
         # and can be loaded with mlflow.pyfunc or registered in the Model Registry
-        signature = infer_signature(X_train.head(100), rf.predict_proba(X_train.head(100))[:, 1])
-        mlflow.sklearn.log_model(
-            sk_model=rf,
-            name="model",
-            signature=signature,
-            input_example=X_train.head(3),
-            # MLflow 3.18+ saves via skops; trees must be whitelisted. Safe: we just trained it.
-            skops_trusted_types=["sklearn.tree._tree.Tree"],
-        )
+        signature = infer_signature(X_train.head(100), model.predict_proba(X_train.head(100))[:, 1])
+        if chosen == "xgb":
+            mlflow.xgboost.log_model(model, name="model", signature=signature,
+                                     input_example=X_train.head(3))
+        else:
+            mlflow.sklearn.log_model(
+                sk_model=model,
+                name="model",
+                signature=signature,
+                input_example=X_train.head(3),
+                # MLflow 3.18+ saves via skops; trees must be whitelisted. Safe: we just trained it.
+                skops_trusted_types=["sklearn.tree._tree.Tree"],
+            )
 
         logger.info("Run %s finished. Open the MLflow UI to compare runs.", run.info.run_id)
 

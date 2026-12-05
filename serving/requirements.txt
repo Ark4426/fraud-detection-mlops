@@ -1,13 +1,14 @@
 # Serving dependencies (installed in the Docker image).
-# scikit-learn, numpy and pandas are pinned to match the Colab environment the model was
+# scikit-learn, xgboost, numpy and pandas are pinned to match the Colab environment the model was
 # trained in (see metadata["versions"] in the .pkl). A pickle may fail to load, or behave
-# differently, under another scikit-learn version. Retrain if you change these pins.
+# differently, under another library version. Retrain if you change these pins.
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30
 pydantic>=2.7,<3
 prometheus-client>=0.20
 prometheus-fastapi-instrumentator>=8.1,<9
 scikit-learn==1.6.1
+xgboost-cpu==3.4.1   # CPU-only build of xgboost: same module, no CUDA libraries in the image
 numpy==2.4.6
 pandas==2.2.3
 joblib>=1.4

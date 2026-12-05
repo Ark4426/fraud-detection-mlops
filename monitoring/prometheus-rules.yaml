@@ -7,18 +7,20 @@ spec:
   groups:
     - name: fraud-api.recording
       rules:
-        # Mean predicted fraud score over the last hour (histogram sum / count).
-        # 1h, not 5m: fraud is rare (0.17%) but scores ~0.71, so the mean is noisy. Measured on the
-        # test set: relative sd of the mean is 10.6% over 6k requests and 4.3% over 36k
-        # (1h at 10 rps). A 20% threshold is noise-proof only on the longer window.
-        - record: fraud:score_mean:1h
-          expr: sum(rate(fraud_score_sum[1h])) / sum(rate(fraud_score_count[1h]))
+        # Mean predicted fraud score over the last 6 hours (histogram sum / count).
+        # 6h, not 1h: fraud is rare (0.17%) but the XGBoost model scores it ~0.87 and legit traffic
+        # near 0, so 94% of the mean comes from the few frauds. Measured on the test set: relative sd
+        # of the mean is 13.9% over 36k requests (1h at 10 rps) but 6.9% over 150k, so a 20%
+        # threshold pages on noise in ~15% of hours with 1h and ~0.5% with 6h and >150k predictions.
+        - record: fraud:score_mean:6h
+          expr: sum(rate(fraud_score_sum[6h])) / sum(rate(fraud_score_count[6h]))
 
         # Baseline: mean score of the serving model on its held-out test set
-        # (MLflow run 0f5833756dc643a8b07049457e12da88). Recompute when the model is retrained.
+        # (XGBoost, MLflow run dbe25b082d5c40c1aa16f8b32747ef10). train.py logs it as
+        # test_score_mean and in the bundle as score_mean_test: update this when the model changes.
         # ponytail: hardcoded; export it from the model bundle as a gauge if models change often.
         - record: fraud:score_mean:baseline
-          expr: vector(0.004287)
+          expr: vector(0.0013)
 
     - name: fraud-api.alerts
       rules:
@@ -50,12 +52,12 @@ spec:
         - alert: FraudScoreDrift
           # More than 20% away from the baseline, with enough traffic for the mean to be meaningful
           expr: |
-            abs(fraud:score_mean:1h - scalar(fraud:score_mean:baseline))
+            abs(fraud:score_mean:6h - scalar(fraud:score_mean:baseline))
               / scalar(fraud:score_mean:baseline) > 0.2
-            and on() sum(increase(fraud_score_count[1h])) > 5000
+            and on() sum(increase(fraud_score_count[6h])) > 150000
           for: 15m
           labels:
             severity: warning
           annotations:
             summary: "Prediction score mean drifted >20% from baseline"
-            description: "1h mean fraud score differs from the training baseline (0.004287) by {{ $value | humanizePercentage }}. Check input data and model."
+            description: "6h mean fraud score differs from the training baseline (0.0013) by {{ $value | humanizePercentage }}. Check input data and model."

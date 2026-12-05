@@ -38,7 +38,7 @@ Training a fraud model in a notebook is the easy part. A real one also has to be
 - **Traceable.** Any prediction can be traced back to the exact training run, data and parameters that produced it.
 - **Watched.** When error rates, latency or the model's behaviour change, someone finds out before customers do. Fraud models also drift as fraud patterns change.
 
-This project builds that platform around a deliberately simple model: a Random Forest on the
+This project builds that platform around deliberately simple models: Random Forest and XGBoost (the pipeline ships whichever validates better) on the
 [ULB credit card dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud), with 284k transactions of which 0.17% are fraud.
 The model is not the point. The machinery around it is.
 
@@ -135,7 +135,7 @@ docker build -t fraud-api serving
 docker run --rm -d --name fraud-api -p 8000:8000 fraud-api
 python serving/scripts/smoke_test.py http://localhost:8000   # health, predictions, validation, metrics
 curl -s -X POST localhost:8000/predict -H "Content-Type: application/json" -d @serving/samples/fraud.json
-# {"fraud_score":0.958942,"is_fraud":true,"threshold":0.458,"model_version":"..."}
+# {"fraud_score":0.868528,"is_fraud":true,"threshold":0.1572,"model_version":"..."}
 docker stop fraud-api
 ```
 
@@ -205,7 +205,7 @@ Grafana: **Dashboards -> Fraud API**.
 ```bash
 python monitoring/load_test.py --url http://localhost:8081 --rps 10 --minutes 10                     # normal traffic
 python monitoring/load_test.py --url http://localhost:8081 --rps 20 --minutes 10 --error-share 0.05  # FraudApiHighErrorRate
-python monitoring/load_test.py --url http://localhost:8081 --rps 20 --minutes 25 --fraud-share 0.05  # FraudScoreDrift
+python monitoring/load_test.py --url http://localhost:8081 --rps 50 --minutes 55 --fraud-share 0.05  # FraudScoreDrift (needs >150k predictions)
 ```
 
 ### Step 8: Tear down
@@ -248,7 +248,7 @@ No secret to leak or rotate. The role trusts only `main` of this repo, matched b
 
 **Why drift alerts on a 1-hour window with a traffic floor?**
 Fraud is rare (0.17%) but scores high (about 0.7), so the mean score is noisy. I measured a relative standard deviation of 10.6% over 6k requests and 4.3% over 36k.
-A 20% threshold on a 5-minute window would page on noise. The rule compares the 1h mean with the model's test-set baseline, and only when there are more than 5000 predictions per hour.
+A 20% threshold on a short window would page on noise: with XGBoost, 94% of the mean score comes from the rare frauds. The rule compares the 6h mean with the model's test-set baseline, and only when there are more than 150k predictions (measured false-alarm rate about 0.5%).
 
 **Other choices:**
 - **Helm chart** for the app, so Argo CD renders it and CI only changes one value.
@@ -261,7 +261,7 @@ A 20% threshold on a 5-minute window would page on noise. The rule compares the 
 
 | | |
 |---|---|
-| Model (test set, threshold 0.458) | PR-AUC **0.803**, ROC-AUC 0.965, precision **0.934**, recall **0.747**, F1 **0.830** |
+| Model: XGBoost (test set, threshold 0.157) | PR-AUC **0.837**, ROC-AUC 0.975, precision **0.974**, recall **0.779**, F1 **0.865** |
 | Latency at 10 req/s (in-cluster, 3 pods) | p50 about **9 ms**, p95 about 23 ms, p99 about 25-38 ms |
 | CI (test + build + deploy) | about **1.5 min** |
 | Code push to new pods serving | about **4 min** (CI plus Argo CD polling and rollout) |
@@ -271,7 +271,7 @@ PR-AUC is the headline metric. With 0.17% positives, accuracy is meaningless: pr
 
 **Model comparison and confidence intervals** ([`model/compare.py`](model/compare.py)). Same split and threshold protocol as training. The test set holds only 95 frauds, so each test number comes with a 95% bootstrap interval (1,000 resamples).
 
-| Metric | Random Forest (in production) | XGBoost (untuned) |
+| Metric | Random Forest | XGBoost (untuned, in production) |
 |---|---|---|
 | CV PR-AUC (5-fold, mean +- std) | 0.836 +- 0.016 | **0.856** +- 0.021 |
 | CV ROC-AUC (5-fold, mean +- std) | 0.965 +- 0.020 | **0.981** +- 0.009 |
@@ -281,7 +281,9 @@ PR-AUC is the headline metric. With 0.17% positives, accuracy is meaningless: pr
 | Test F1 [95% CI] | 0.830 [0.768, 0.888] | **0.865** [0.808, 0.919] |
 | Training time | 19.6 s | 5.9 s |
 
-XGBoost wins on PR-AUC in all 5 folds and trains about 3x faster. The test intervals overlap, though: one 95-fraud test set can't separate the two models on its own. The fold-by-fold wins are the stronger evidence. Next step: tune XGBoost and promote it through the same S3 and MLflow path (the serving image would need `xgboost` added).
+XGBoost wins on PR-AUC in all 5 folds and trains about 3x faster. The test intervals overlap, though: one 95-fraud test set can't separate the two models on its own. The fold-by-fold wins are the stronger evidence.
+
+`train.py` makes the same choice on every run: it trains both candidates and ships the one with the higher **validation** PR-AUC (XGBoost 0.888 vs Random Forest 0.860 on the current data), so the test set is never used to pick the winner. Switching models also changed the drift alert: XGBoost's mean score is 3.3x lower and noisier, so the baseline moved from 0.004287 to 0.0013 and the window from 1h to 6h (decision 11).
 
 ## 7. What I would add with more time
 
@@ -340,6 +342,6 @@ RESTART.md                 PowerShell walkthrough of the manual cluster setup
 |---|---|---|
 | `FraudApiHighErrorRate` | non-2xx share of `/predict` > 1% | 5m |
 | `FraudApiHighLatencyP99` | `/predict` p99 > 500 ms | 5m |
-| `FraudScoreDrift` | 1h mean score more than 20% away from baseline 0.004287 (requires > 5000 predictions/h) | 15m |
+| `FraudScoreDrift` | 6h mean score more than 20% away from baseline 0.0013 (requires > 150k predictions in 6h) | 15m |
 
 When you retrain on new data, recompute the drift baseline (see the comment in `prometheus-rules.yaml`).

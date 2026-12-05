@@ -6,12 +6,15 @@ Short records of choices that aren't obvious from the code.
 The project focuses on the platform, not the model. The ULB dataset is 30 numeric columns with
 no joins or missing values, so the API schema stays small and fixed.
 
-**2. RandomForest, threshold tuned on validation.**
-A simple, well-understood model. The decision threshold maximises F1 on the validation split
-(0.458 for the current run) and is stored in the model bundle; `FRAUD_THRESHOLD` overrides it.
+**2. Best of Random Forest and XGBoost on validation, threshold tuned on validation.**
+`train.py` trains both and ships the one with the higher validation PR-AUC (XGBoost: 0.888 vs 0.860),
+so a better model is promoted automatically and the test set stays untouched for the final report.
+The decision threshold maximises F1 on the validation split (0.157 for the current XGBoost run) and is
+stored in the model bundle; `FRAUD_THRESHOLD` overrides it. `model/compare.py` adds 5-fold CV and
+bootstrap confidence intervals for the same two candidates.
 
 **3. Serving libraries pinned to the training environment.**
-`scikit-learn==1.6.1`, `pandas==2.2.3`, `numpy==2.4.6`. Pickles are only reliable with the
+`scikit-learn==1.6.1`, `xgboost-cpu==3.4.1`, `pandas==2.2.3`, `numpy==2.4.6`. Pickles are only reliable with the
 versions they were saved with. Change a pin, retrain.
 
 **4. One uvicorn worker per container.**
@@ -42,10 +45,13 @@ the autoscaler. `replicaCount` applies only when autoscaling is off.
 It replaced a hand-written middleware and keeps the same metric names. Exact status codes
 (`should_group_status_codes=False`) so dashboards can split 4xx from 5xx; `/metrics` scrapes are excluded.
 
-**11. Drift = 1h mean score vs a training baseline, with a traffic floor.**
-Baseline 0.004287 is the model's mean score on its test set. Fraud is 0.17% of traffic but scores
-~0.71, so the mean is noisy: measured relative sd 10.6% over 6k requests, 4.3% over 36k. A 20%
-threshold on a 5m window would page on noise, so the rule uses 1h and requires >5000 predictions.
+**11. Drift = 6h mean score vs a training baseline, with a traffic floor.**
+Baseline 0.0013 is the XGBoost model's mean score on its test set (`train.py` logs it on every run).
+Fraud is 0.17% of traffic but scores ~0.87 while legit traffic scores near 0, so 94% of the mean comes
+from the frauds and it is noisy: measured relative sd 13.9% over 36k requests (1h at 10 rps), 6.9% over
+150k. A 20% threshold on 1h would page on noise in ~15% of hours, so the rule uses 6h and requires
+>150k predictions (~0.5% false alarms). The Random Forest it replaced needed only 1h (4.3% at 36k):
+switching models changed the alert, which is why the baseline and window live next to each other.
 
 **12. Monitoring config is GitOps too.**
 kube-prometheus-stack is installed once with Helm. Alert rules and the dashboard live in

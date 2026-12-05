@@ -5,7 +5,7 @@ Replays real transactions from model/data/creditcard.csv. Standard library only.
   kubectl -n fraud port-forward svc/fraud-api 8081:80
   python monitoring/load_test.py --url http://localhost:8081                     # normal traffic
   python monitoring/load_test.py --url http://localhost:8081 --error-share 0.05  # fires FraudApiHighErrorRate
-  python monitoring/load_test.py --url http://localhost:8081 --fraud-share 0.05  # fires FraudScoreDrift
+  python monitoring/load_test.py --url http://localhost:8081 --rps 50 --minutes 55 --fraud-share 0.05  # fires FraudScoreDrift (needs >150k predictions)
 """
 import argparse
 import csv

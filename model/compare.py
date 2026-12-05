@@ -20,26 +20,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import StratifiedKFold
-from xgboost import XGBClassifier
 
-from train import HERE, best_f1_threshold, evaluate, load_data, split
+from train import HERE, best_f1_threshold, candidates, evaluate, load_data, split
 
 METRICS = ["pr_auc", "roc_auc", "precision", "recall", "f1"]
 
 
 def make_models(seed: int) -> dict:
-    return {
-        # Same hyperparameters as train.py's defaults (the model in production)
-        "Random Forest": lambda: RandomForestClassifier(
-            n_estimators=100, max_depth=12, min_samples_leaf=5, class_weight="balanced_subsample",
-            n_jobs=-1, random_state=seed),
-        # Common starting point, not tuned; threshold tuning handles the imbalance instead of scale_pos_weight
-        "XGBoost": lambda: XGBClassifier(
-            n_estimators=400, max_depth=6, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8,
-            tree_method="hist", eval_metric="aucpr", n_jobs=-1, random_state=seed),
-    }
+    """The same candidates train.py chooses between, with train.py's default hyperparameters."""
+    defaults = argparse.Namespace(n_estimators=100, max_depth=12, min_samples_leaf=5,
+                                  class_weight="balanced_subsample", seed=seed)
+    labels = {"rf": "Random Forest", "xgb": "XGBoost"}
+    return {labels[k]: make for k, (_, make) in candidates(defaults).items()}
 
 
 def bootstrap_ci(y_true, proba, threshold: float, n: int, seed: int) -> dict[str, tuple[float, float]]:

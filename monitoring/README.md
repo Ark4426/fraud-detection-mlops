@@ -18,7 +18,7 @@ The ServiceMonitor that makes Prometheus scrape the API lives in the app's chart
 |---|---|---|
 | `FraudApiHighErrorRate` | non-2xx share of `/predict` > 1% | 5m |
 | `FraudApiHighLatencyP99` | `/predict` p99 > 500ms | 5m |
-| `FraudScoreDrift` | 1h mean fraud score is more than 20% away from baseline 0.004287 (needs > 5000 predictions/h) | 15m |
+| `FraudScoreDrift` | 6h mean fraud score is more than 20% away from baseline 0.0013 (needs > 150k predictions in 6h) | 15m |
 
 The drift baseline is the serving model's mean score on its test set. **Recompute it when you
 retrain** (see the comment in `prometheus-rules.yaml`).

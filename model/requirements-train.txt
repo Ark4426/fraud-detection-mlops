@@ -3,4 +3,3 @@
 mlflow>=3.0,<4
 matplotlib>=3.8
 boto3>=1.34          # upload models to the S3 registry
-xgboost>=2.0         # model/compare.py only; the serving image does not need it

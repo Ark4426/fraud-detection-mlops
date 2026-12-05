@@ -313,7 +313,7 @@
         "spec": {
           "id": 4,
           "title": "Mean fraud score vs baseline (drift)",
-          "description": "Alert FraudScoreDrift fires when the 1h mean leaves the ±20% band for 15m (with >5000 predictions/h).",
+          "description": "Alert FraudScoreDrift fires when the 6h mean leaves the ±20% band for 15m (with >150k predictions in 6h).",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -330,8 +330,8 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "fraud:score_mean:1h",
-                        "legendFormat": "mean (1h)"
+                        "expr": "fraud:score_mean:6h",
+                        "legendFormat": "mean (6h)"
                       }
                     },
                     "refId": "A",
